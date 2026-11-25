@@ -32,3 +32,5 @@ MASAQ_backup*.db
 Thumbs.db
 .vscode/
 .idea/
+
+quran-morphology.txt

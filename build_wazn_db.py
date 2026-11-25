@@ -390,7 +390,7 @@ def mufrad(wazn, tags):
         for suf in ('ون', 'ين'):
             if bare.endswith(suf) and len(bare) > 3:
                 return strip_ending(cut_letters(wazn, 2))
-        if bare.endswith(('و', 'ي')) and len(bare) > 2 and bare[-2] in 'فعل':
+        if (bare.endswith(('و', 'ي')) or wazn.endswith('ِى')) and len(bare) > 2 and bare[-2] in 'فعل':
             return strip_ending(cut_letters(wazn, 1))   # ناكِسُو ، حاضِرِي (بالإضافة) ← فاعِل
     if 'FP' in tags and bare.endswith('ات') and len(bare) > 3:
         return fem(2)
