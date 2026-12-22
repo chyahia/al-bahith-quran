@@ -4,6 +4,10 @@ import os
 import sys
 import signal
 import sqlite3
+import time
+import socket
+import threading
+import subprocess
 import webbrowser
 from threading import Timer
 from collections import Counter
@@ -1096,7 +1100,108 @@ def shutdown():
     os.kill(os.getpid(), signal.SIGINT)
     return jsonify({"success": True})
 
+# ---------------------------------------------------------------
+# نافذة البرنامج على الحاسوب (نسخة exe): تفتح في نافذة مستقلة بلا شريط عنوان
+# ولا تبويبات (وضع التطبيق في Edge أو Chrome)، ويتوقف البرنامج عند إغلاقها.
+# لا يعمل شيء من هذا على موقع Render، لأنه يشغّل البرنامج عبر gunicorn.
+# ---------------------------------------------------------------
+APP_URL = "http://127.0.0.1:5555"
+BEAT_TIMEOUT = 150   # ثوانٍ بلا إشارة من الصفحة (الصفحة مغلقة) فيتوقف البرنامج
+CLOSE_GRACE = 8      # ثوانٍ بعد إغلاق الصفحة لا تعقبها إشارة (لا تحديث للصفحة) فيتوقف
+_beat = {'last': None, 'closing': None}
+
+
+@app.route('/heartbeat', methods=['POST'])
+def heartbeat():
+    now = time.time()
+    if request.args.get('closing'):
+        _beat['closing'] = now
+    else:
+        _beat['last'] = now
+        _beat['closing'] = None
+    return ('', 204)
+
+
+def _find_browser():
+    """Edge (موجود في كل Windows 10/11)، ثم Chrome."""
+    bases = [os.environ.get(k) for k in ('PROGRAMFILES(X86)', 'PROGRAMFILES', 'LOCALAPPDATA')]
+    for rel in (('Microsoft', 'Edge', 'Application', 'msedge.exe'),
+                ('Google', 'Chrome', 'Application', 'chrome.exe')):
+        for b in bases:
+            if b and os.path.isfile(os.path.join(b, *rel)):
+                return os.path.join(b, *rel)
+    return None
+
+
+def _window_profile():
+    """ملف تعريف خاص بنافذة البرنامج: يحفظ المحفظة والملاحظات بين التشغيلات."""
+    d = os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'QuranSearch', 'window')
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def open_app_window():
+    exe = _find_browser()
+    if exe:
+        try:
+            return subprocess.Popen([exe, '--app=' + APP_URL, '--user-data-dir=' + _window_profile(),
+                                     '--no-first-run', '--no-default-browser-check', '--start-maximized'])
+        except OSError:
+            pass
+    webbrowser.open_new(APP_URL)   # لا Edge ولا Chrome: المتصفح الافتراضي
+    return None
+
+
+def _quit():
+    os._exit(0)
+
+
+def _watch_process(proc):
+    t0 = time.time()
+    proc.wait()
+    if time.time() - t0 > 5:   # أُغلقت النافذة (لا مجرد تسليم الطلب لنسخة مفتوحة من قبل)
+        _quit()
+
+
+def _watch_beats():
+    tick = time.time()
+    while True:
+        time.sleep(2)
+        now = time.time()
+        if now - tick > 30:            # الحاسوب كان في السكون: لا نحتسب تلك المدة
+            if _beat['last']:
+                _beat['last'] = now
+            _beat['closing'] = None
+        tick = now
+        c = _beat['closing']
+        if c and now - c > CLOSE_GRACE:
+            _quit()
+        if _beat['last'] and now - _beat['last'] > BEAT_TIMEOUT:
+            _quit()
+
+
+def _server_running():
+    s = socket.socket()
+    s.settimeout(0.5)
+    try:
+        s.connect(('127.0.0.1', 5555))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
 if __name__ == '__main__':
-    def open_browser(): webbrowser.open_new("http://127.0.0.1:5555")
-    Timer(1, open_browser).start()
+    if _server_running():          # البرنامج يعمل من قبل: نفتح نافذة له فقط
+        open_app_window()
+        sys.exit(0)
+
+    def start_window():
+        proc = open_app_window()
+        if proc is not None:
+            threading.Thread(target=_watch_process, args=(proc,), daemon=True).start()
+        threading.Thread(target=_watch_beats, daemon=True).start()
+
+    Timer(1, start_window).start()
     app.run(debug=False, port=5555)

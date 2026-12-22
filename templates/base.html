@@ -446,6 +446,18 @@
         }
     }
 
+    {% if is_local %}
+    // إشارة دورية إلى البرنامج: إذا أُغلقت النافذة انقطعت فيتوقف البرنامج من نفسه
+    (function () {
+        function beat() { fetch('/heartbeat', { method: 'POST', keepalive: true }).catch(() => {}); }
+        beat();
+        setInterval(beat, 15000);
+        window.addEventListener('pagehide', () => {
+            try { navigator.sendBeacon('/heartbeat?closing=1'); } catch (e) {}
+        });
+    })();
+    {% endif %}
+
     // التهيئة عند تحميل الصفحة
     window.addEventListener('DOMContentLoaded', () => {
         if (localStorage.getItem('quranDarkMode') === 'true') {
